@@ -43,6 +43,7 @@ function loadEnv() {
     targetGuildId: getOptionalEnv('TARGET_GUILD_ID', ''),
     commandScope: validateCommandScope(getOptionalEnv('COMMAND_SCOPE', 'guild')),
     nodeEnv: getOptionalEnv('NODE_ENV', 'production'),
+    displayName: getOptionalEnv('BOT_DISPLAY_NAME', ''),
     registerCommandsOnBoot: getBooleanEnv('REGISTER_COMMANDS_ON_BOOT', false),
     rerollTtlMinutes: getOptionalEnv('REROLL_TTL_MINUTES', '720')
   };
