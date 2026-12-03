@@ -106,11 +106,16 @@ function createTeamHandler({ rerollTtlMs, now = Date.now }) {
 
   async function handle(interaction) {
     cleanup();
-    if (interaction.isChatInputCommand() && interaction.commandName === '팀짜기') {
-      if (!interaction.guildId) return notice(interaction, '서버에서 /팀짜기를 사용해 주세요.');
+    if (interaction.isChatInputCommand()) {
+      const { commandName } = interaction;
+      if (commandName !== '팀짜기' && commandName !== '팀셔플') return;
+      if (!interaction.guildId) return notice(interaction, '서버 채팅에서 /' + commandName + '를 사용해 주세요.');
       const teamCount = interaction.options.getInteger('팀수', true);
-      const raw = interaction.options.getString('멤버');
-      if (raw !== null) {
+      if (commandName === '팀짜기') {
+        const raw = interaction.options.getString('멤버');
+        if (!raw?.trim()) {
+          return notice(interaction, '멤버 칸에 참가자 이름을 입력해 주세요. 음성 채널에서 불러오려면 /팀셔플을 사용해 주세요.');
+        }
         const members = parseMembers(raw);
         if (members.length < teamCount) return notice(interaction, '참가자 수는 팀 수(' + teamCount + '팀) 이상이어야 해요.');
         if (members.length > MAX_PLAYERS) return notice(interaction, '한 번에 최대 ' + MAX_PLAYERS + '명까지 나눌 수 있어요.');
@@ -119,8 +124,8 @@ function createTeamHandler({ rerollTtlMs, now = Date.now }) {
       }
 
       const voice = voiceRoster(interaction.guild, interaction.user.id);
-      if (!voice) return notice(interaction, '음성 채널에 먼저 들어가거나, 멤버 칸에 이름을 직접 입력해 주세요.');
-      if (!voice.members.length) return notice(interaction, '음성 채널에서 참가자를 불러오지 못했어요. 잠시 뒤 다시 시도하거나 이름을 직접 입력해 주세요.');
+      if (!voice) return notice(interaction, '음성 채널에 먼저 들어간 뒤 /팀셔플을 사용해 주세요. 이름을 직접 입력하려면 /팀짜기를 사용하세요.');
+      if (!voice.members.length) return notice(interaction, '음성 채널에서 참가자를 불러오지 못했어요. /팀셔플을 다시 시도하거나 /팀짜기로 이름을 직접 입력해 주세요.');
       if (voice.members.length > MAX_PLAYERS) return notice(interaction, '음성 채널은 한 번에 최대 ' + MAX_PLAYERS + '명까지 불러올 수 있어요.');
       const preview = save(previews, interaction.id, {
         ...voice, voiceChannelId: voice.channelId, channelId: interaction.channelId, guildId: interaction.guildId,
@@ -134,14 +139,14 @@ function createTeamHandler({ rerollTtlMs, now = Date.now }) {
     const [, action, id, page] = interaction.customId.split(':');
     if (action === 'reroll') {
       const result = results.get(id);
-      if (!result) return notice(interaction, '재추첨 정보가 만료되었어요. 다시 /팀짜기 명령어를 사용해 주세요.');
+      if (!result) return notice(interaction, '재추첨 정보가 만료되었어요. 처음 사용한 명령어를 다시 실행해 주세요.');
       if (!belongs(result, interaction)) return notice(interaction, '처음 명령어를 실행한 사람만 다시 섞을 수 있어요.');
       result.expiresAt = now() + rerollTtlMs;
       return interaction.update(resultPayload(interaction, id, result, true));
     }
 
     const preview = previews.get(id);
-    if (!preview) return notice(interaction, '미리보기가 만료되었어요. /팀짜기를 다시 실행해 주세요.');
+    if (!preview) return notice(interaction, '미리보기가 만료되었어요. /팀셔플을 다시 실행해 주세요.');
     if (!belongs(preview, interaction)) return notice(interaction, '처음 명령어를 실행한 사람만 수정할 수 있어요.');
     if (action === 'add' && interaction.isButton()) {
       if (preview.members.length >= MAX_PLAYERS) return notice(interaction, '한 번에 최대 ' + MAX_PLAYERS + '명까지 나눌 수 있어요.');
@@ -185,7 +190,7 @@ function createTeamHandler({ rerollTtlMs, now = Date.now }) {
       if (!members) {
         previews.delete(id);
         return interaction.update({
-          content: '참가자가 음성 채널을 나갔거나 내가 다른 채널로 이동했어요. /팀짜기를 다시 실행해 주세요.',
+          content: '참가자가 음성 채널을 나갔거나 내가 다른 채널로 이동했어요. /팀셔플을 다시 실행해 주세요.',
           components: []
         });
       }

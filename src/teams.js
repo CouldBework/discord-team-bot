@@ -78,7 +78,8 @@ function chosenMembers(preview, live) {
 
 function resultCard(teams, { rerolled = false, source = 'manual' } = {}) {
   const total = teams.reduce((sum, team) => sum + team.length, 0);
-  const title = rerolled ? '🔀 팀셔플 · 다시 섞기' : '🎲 팀셔플 · 배정 결과';
+  const mode = source === 'manual' ? '팀짜기' : '팀셔플';
+  const title = rerolled ? '🔀 ' + mode + ' · 다시 섞기' : '🎲 ' + mode + ' · 배정 결과';
   const sourceLabel = { manual: '직접 입력', voice: '음성 채널', mixed: '음성 채널 + 직접 추가' }[source];
   const description = '참가자 ' + total + '명 · ' + teams.length + '팀 · ' + sourceLabel;
   const fields = teams.flatMap((names, i) => {

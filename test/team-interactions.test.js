@@ -22,7 +22,7 @@ const calls = (overrides = {}) => {
   const seen = [];
   const it = {
     id: '123456789', guildId: 'server', channelId: 'text', guild: guild(),
-    user: { id: owner }, commandName: '팀짜기',
+    user: { id: owner }, commandName: '팀셔플',
     options: { getString: () => null, getInteger: () => 2 },
     isChatInputCommand: () => true, isButton: () => false, isStringSelectMenu: () => false,
     reply: (payload) => seen.push(['reply', payload]),
@@ -37,18 +37,30 @@ function component(customId, overrides = {}) {
 }
 const jsons = (payload) => payload.components.map((row) => row.toJSON());
 
-test('slash command keeps existing names; team count is required and roster is optional', () => {
-  const command = commands[0].toJSON();
-  assert.equal(command.name, '팀짜기');
-  assert.deepEqual(command.contexts, [0]);
-  assert.deepEqual(command.options.map(({ name, required }) => [name, Boolean(required)]), [['팀수', true], ['멤버', false]]);
+test('both slash commands are guild-only and expose distinct options', () => {
+  const [manual, voice] = commands.map((command) => command.toJSON());
+  assert.equal(manual.name, '팀짜기');
+  assert.equal(voice.name, '팀셔플');
+  for (const command of [manual, voice]) assert.deepEqual(command.contexts, [0]);
+  assert.deepEqual(manual.options.map(({ name, required }) => [name, Boolean(required)]), [['팀수', true], ['멤버', true]]);
+  assert.deepEqual(voice.options.map(({ name, required }) => [name, Boolean(required)]), [['팀수', true]]);
+});
+
+test('manual command without names cannot silently switch to voice mode', async () => {
+  const handler = createTeamHandler({ rerollTtlMs: 1000 });
+  const manual = calls({ commandName: '팀짜기' });
+  await handler.handle(manual.it);
+  assert.equal(manual.seen[0][1].flags, MessageFlags.Ephemeral);
+  assert.match(manual.seen[0][1].content, /멤버 칸.*\/팀셔플/);
+  assert.equal(manual.seen[0][1].components, undefined);
 });
 
 test('manual input replies with a public card and an owner-only reroll', async () => {
   const handler = createTeamHandler({ rerollTtlMs: 1000 });
-  const manual = calls({ options: { getString: () => '가, 나\n 다, 가', getInteger: () => 2 } });
+  const manual = calls({ commandName: '팀짜기', options: { getString: () => '가, 나\n 다, 가', getInteger: () => 2 } });
   await handler.handle(manual.it);
   const result = manual.seen[0][1];
+  assert.match(result.embeds[0].title, /팀짜기/);
   assert.match(result.embeds[0].description, /참가자 3명 · 2팀 · 직접 입력/);
   assert.deepEqual(result.allowedMentions.parse, []);
   const id = jsons(result)[0].components[0].custom_id;
@@ -65,7 +77,7 @@ test('manual input replies with a public card and an owner-only reroll', async (
 
 test('voice preview is private, omits bots, supports exclusions and posts one public result on confirmation', async () => {
   const handler = createTeamHandler({ rerollTtlMs: 1000 });
-  const voice = calls();
+  const voice = calls({ options: { getInteger: () => 2, getString: () => assert.fail('voice must not read manual names') } });
   await handler.handle(voice.it);
   const preview = voice.seen[0][1];
   assert.equal(preview.flags, MessageFlags.Ephemeral);
@@ -82,6 +94,7 @@ test('voice preview is private, omits bots, supports exclusions and posts one pu
   assert.deepEqual(confirm.seen.map(([type]) => type), ['update', 'followUp']);
   const posted = confirm.seen[1][1];
   assert.equal(posted.flags, undefined);
+  assert.match(posted.embeds[0].title, /팀셔플/);
   assert.match(posted.embeds[0].description, /참가자 2명 · 2팀 · 음성 채널/);
   assert.doesNotMatch(JSON.stringify(posted.embeds), /바다/);
 });
@@ -148,10 +161,10 @@ test('large cards stay inside Discord limits, names cannot ping, and missing emb
   }
   assert.doesNotMatch(safeName('@everyone <@123> **name**'), /@|\*/);
   const handler = createTeamHandler({ rerollTtlMs: 1000 });
-  const request = calls({ appPermissions: { has: () => false }, options: { getString: () => '가,나', getInteger: () => 2 } });
+  const request = calls({ commandName: '팀짜기', appPermissions: { has: () => false }, options: { getString: () => '가,나', getInteger: () => 2 } });
   await handler.handle(request.it);
   assert.equal(request.seen[0][1].embeds.length, 0);
-  assert.match(request.seen[0][1].content, /팀셔플/);
+  assert.match(request.seen[0][1].content, /팀짜기/);
 });
 
 function modalSubmit(customId, names, overrides = {}) {

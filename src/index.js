@@ -10,7 +10,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log('로그인됨: ' + readyClient.user.tag);
-  console.log('팀셔플 시작: 음성 채널 명단에 참가자 추가 활성화');
+  console.log('팀셔플 시작: 직접 입력과 음성 채널 명령어 분리');
   setInterval(team.cleanup, 60 * 1000).unref();
   if (env.displayName && readyClient.user.username !== env.displayName) {
     try {
@@ -26,7 +26,7 @@ client.once(Events.ClientReady, async (readyClient) => {
     const body = commands.map((command) => command.toJSON());
     if (env.commandScope === 'global') {
       await rest.put(Routes.applicationCommands(env.clientId), { body });
-      console.log('부팅 시 전역 명령어 등록 완료');
+      console.log('부팅 시 전역 명령어 등록 완료: ' + body.map((command) => '/' + command.name).join(', '));
       // The original server may have an older guild-scoped /팀짜기 that shadows the global command.
       if (env.targetGuildId) {
         try {
