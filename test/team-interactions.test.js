@@ -42,7 +42,7 @@ test('both slash commands are guild-only and expose distinct options', () => {
   assert.equal(manual.name, '팀짜기');
   assert.equal(voice.name, '팀셔플');
   for (const command of [manual, voice]) assert.deepEqual(command.contexts, [0]);
-  assert.deepEqual(manual.options.map(({ name, required }) => [name, Boolean(required)]), [['팀수', true], ['멤버', true]]);
+  assert.deepEqual(manual.options.map(({ name, required }) => [name, Boolean(required)]), [['멤버', true], ['팀수', true]]);
   assert.deepEqual(voice.options.map(({ name, required }) => [name, Boolean(required)]), [['팀수', true]]);
 });
 
@@ -60,7 +60,7 @@ test('manual input replies with a public card and an owner-only reroll', async (
   const manual = calls({ commandName: '팀짜기', options: { getString: () => '가, 나\n 다, 가', getInteger: () => 2 } });
   await handler.handle(manual.it);
   const result = manual.seen[0][1];
-  assert.match(result.embeds[0].title, /팀짜기/);
+  assert.match(result.embeds[0].title, /팀 짜기/);
   assert.match(result.embeds[0].description, /참가자 3명 · 2팀 · 직접 입력/);
   assert.deepEqual(result.allowedMentions.parse, []);
   const id = jsons(result)[0].components[0].custom_id;
@@ -94,7 +94,7 @@ test('voice preview is private, omits bots, supports exclusions and posts one pu
   assert.deepEqual(confirm.seen.map(([type]) => type), ['update', 'followUp']);
   const posted = confirm.seen[1][1];
   assert.equal(posted.flags, undefined);
-  assert.match(posted.embeds[0].title, /팀셔플/);
+  assert.match(posted.embeds[0].title, /팀 셔플/);
   assert.match(posted.embeds[0].description, /참가자 2명 · 2팀 · 음성 채널/);
   assert.doesNotMatch(JSON.stringify(posted.embeds), /바다/);
 });
@@ -164,7 +164,7 @@ test('large cards stay inside Discord limits, names cannot ping, and missing emb
   const request = calls({ commandName: '팀짜기', appPermissions: { has: () => false }, options: { getString: () => '가,나', getInteger: () => 2 } });
   await handler.handle(request.it);
   assert.equal(request.seen[0][1].embeds.length, 0);
-  assert.match(request.seen[0][1].content, /팀짜기/);
+  assert.match(request.seen[0][1].content, /팀 짜기/);
 });
 
 function modalSubmit(customId, names, overrides = {}) {
