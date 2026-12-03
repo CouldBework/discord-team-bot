@@ -10,7 +10,7 @@ const client = new Client({ intents: [GatewayIntentBits.Guilds, GatewayIntentBit
 
 client.once(Events.ClientReady, async (readyClient) => {
   console.log('로그인됨: ' + readyClient.user.tag);
-  console.log('팀셔플 시작: 음성 채널 불러오기 및 결과 카드 활성화');
+  console.log('팀셔플 시작: 음성 채널 명단에 참가자 추가 활성화');
   setInterval(team.cleanup, 60 * 1000).unref();
   if (env.displayName && readyClient.user.username !== env.displayName) {
     try {

@@ -153,3 +153,76 @@ test('large cards stay inside Discord limits, names cannot ping, and missing emb
   assert.equal(request.seen[0][1].embeds.length, 0);
   assert.match(request.seen[0][1].content, /팀셔플/);
 });
+
+function modalSubmit(customId, names, overrides = {}) {
+  return calls({
+    customId, isChatInputCommand: () => false, isModalSubmit: () => true, isFromMessage: () => true,
+    fields: { getTextInputValue: (key) => { assert.equal(key, 'names'); return names; } },
+    ...overrides
+  });
+}
+function control(payload, label) {
+  return jsons(payload).flatMap((row) => row.components).find((button) => button.label === label);
+}
+
+test('one voice participant can open the add modal and form teams with offline names', async () => {
+  const handler = createTeamHandler({ rerollTtlMs: 1000 });
+  const voice = calls();
+  voice.it.guild.channel.members.delete(alice);
+  voice.it.guild.channel.members.delete(bob);
+  await handler.handle(voice.it);
+  const preview = voice.seen[0][1];
+  assert.equal(preview.flags, MessageFlags.Ephemeral);
+  assert.equal(control(preview, '팀 나누기').disabled, true);
+  assert.match(preview.content, /1명이 더 필요/);
+
+  const add = component(control(preview, '참가자 추가').custom_id);
+  let modal;
+  add.it.showModal = (value) => { modal = value.toJSON(); };
+  await handler.handle(add.it);
+  assert.equal(modal.title, '참가자 추가');
+  assert.equal(modal.components[0].type, 18);
+  assert.equal(modal.components[0].component.custom_id, 'names');
+
+  const outsider = modalSubmit(modal.custom_id, '외부인', { user: { id: alice } });
+  await handler.handle(outsider.it);
+  assert.equal(outsider.seen[0][1].flags, MessageFlags.Ephemeral);
+
+  const submitted = modalSubmit(modal.custom_id, '하늘, 진행자\n바다, 하늘');
+  await handler.handle(submitted.it);
+  const [update, merged] = submitted.seen[0];
+  assert.equal(update, 'update');
+  assert.match(merged.content, /3명 \/ 2팀/);
+  assert.match(merged.content, /하늘 \(직접 추가\)/);
+  assert.match(merged.content, /2명을 추가.*중복 이름 2개/);
+  assert.equal(control(merged, '팀 나누기').disabled, false);
+  const menu = jsons(merged)[0].components[0];
+  const sky = menu.options.find(({ label }) => label === '하늘');
+  const exclude = component(menu.custom_id, {
+    values: [sky.value], isButton: () => false, isStringSelectMenu: () => true
+  });
+  await handler.handle(exclude.it);
+  const confirm = component(control(exclude.seen[0][1], '팀 나누기').custom_id, { guild: voice.it.guild });
+  await handler.handle(confirm.it);
+  const card = confirm.seen[1][1].embeds[0];
+  assert.match(card.description, /참가자 2명 · 2팀 · 음성 채널 \+ 직접 추가/);
+  assert.match(JSON.stringify(card), /바다/);
+  assert.doesNotMatch(JSON.stringify(card), /하늘/);
+});
+
+test('oversized addition is rejected without changing the preview; duplicate-only inputs leave it usable', async () => {
+  const handler = createTeamHandler({ rerollTtlMs: 1000 });
+  const voice = calls();
+  await handler.handle(voice.it);
+  const id = 'ts:add-submit:' + voice.it.id;
+  const duplicate = modalSubmit(id, '진행자, 하늘');
+  await handler.handle(duplicate.it);
+  assert.match(duplicate.seen[0][1].content, /이미 명단/);
+  const oversize = modalSubmit(id, Array.from({ length: 58 }, (_, i) => '추가' + i).join(','));
+  await handler.handle(oversize.it);
+  assert.match(oversize.seen[0][1].content, /최대 57명을 더/);
+  const retry = modalSubmit(id, '서늘');
+  await handler.handle(retry.it);
+  assert.match(retry.seen[0][1].content, /4명 \/ 2팀/);
+  assert.doesNotMatch(retry.seen[0][1].content, /추가0/);
+});

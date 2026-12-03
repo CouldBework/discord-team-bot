@@ -1,11 +1,11 @@
 const {
-  ActionRowBuilder, ButtonBuilder, ButtonStyle, MessageFlags, PermissionFlagsBits,
-  StringSelectMenuBuilder
+  ActionRowBuilder, ButtonBuilder, ButtonStyle, LabelBuilder, MessageFlags, ModalBuilder,
+  PermissionFlagsBits, StringSelectMenuBuilder, TextInputBuilder, TextInputStyle
 } = require('discord.js');
 const { parseMembers, splitTeams } = require('./utils');
 const {
   MAX_PLAYERS, PAGE_SIZE, NO_MENTIONS, shortLabel, safeName, voiceRoster, pageOf,
-  setPageExclusions, chosenMembers, resultCard, textFallback
+  setPageExclusions, addManualMembers, chosenMembers, resultCard, textFallback
 } = require('./teams');
 
 const PREVIEW_TTL = 5 * 60 * 1000;
@@ -19,14 +19,14 @@ function notice(interaction, content) {
   return interaction.reply({ content, flags: MessageFlags.Ephemeral, allowedMentions: NO_MENTIONS });
 }
 
-function previewPayload(id, preview) {
+function previewPayload(id, preview, note = '') {
   const { page, members, excluded, teamCount, channelName } = preview;
   const lastPage = Math.ceil(members.length / PAGE_SIZE) - 1;
   const group = pageOf(members, page);
   const rest = members.length - excluded.size;
   const skip = excluded.size ? ' · 제외 ' + excluded.size + '명' : '';
-  const lines = group.map(({ id: memberId, name }) =>
-    (excluded.has(memberId) ? '✖ ' : '• ') + safeName(name)
+  const lines = group.map(({ id: memberId, name, manual }) =>
+    (excluded.has(memberId) ? '✖ ' : '• ') + safeName(name) + (manual ? ' (직접 추가)' : '')
   );
   const select = new StringSelectMenuBuilder()
     .setCustomId('ts:exclude:' + id + ':' + page)
@@ -35,7 +35,7 @@ function previewPayload(id, preview) {
     .setMaxValues(group.length)
     .addOptions(group.map((member) => ({
       label: shortLabel(member.name, 80),
-      description: shortLabel('@' + member.username, 80),
+      description: member.manual ? '직접 추가' : shortLabel('@' + member.username, 80),
       value: member.id,
       default: excluded.has(member.id)
     })));
@@ -48,12 +48,16 @@ function previewPayload(id, preview) {
   }
   controls.addComponents(
     button('ts:confirm:' + id, '팀 나누기', ButtonStyle.Primary, rest < teamCount),
-    button('ts:cancel:' + id, '취소')
+    button('ts:cancel:' + id, '취소'),
+    button('ts:add:' + id, '참가자 추가', ButtonStyle.Secondary, members.length >= MAX_PLAYERS)
   );
   return {
     content: '**🎙️ 음성 채널: ' + safeName(channelName) + '**\n'
       + rest + '명 / ' + teamCount + '팀' + skip + ' · ' + (page + 1) + '/' + (lastPage + 1) + '쪽\n'
-      + lines.join('\n') + '\n\n관전자를 빼고 **팀 나누기**를 누르세요. 이 미리보기는 나에게만 보여요.',
+      + lines.join('\n') + '\n\n'
+      + (note ? note + '\n' : '')
+      + (rest < teamCount ? '팀을 나누려면 ' + (teamCount - rest) + '명이 더 필요해요.\n' : '')
+      + '관전자를 빼거나 **참가자 추가**로 이름을 더할 수 있어요. 이 미리보기는 나에게만 보여요.',
     allowedMentions: NO_MENTIONS,
     components: [new ActionRowBuilder().addComponents(select), controls]
   };
@@ -61,7 +65,7 @@ function previewPayload(id, preview) {
 
 function resultPayload(interaction, id, session, rerolled = false) {
   const card = resultCard(splitTeams(session.members, session.teamCount), {
-    rerolled, voice: session.source === 'voice'
+    rerolled, source: session.source
   });
   const canEmbed = interaction.appPermissions?.has(PermissionFlagsBits.EmbedLinks) !== false;
   return {
@@ -116,7 +120,7 @@ function createTeamHandler({ rerollTtlMs, now = Date.now }) {
 
       const voice = voiceRoster(interaction.guild, interaction.user.id);
       if (!voice) return notice(interaction, '음성 채널에 먼저 들어가거나, 멤버 칸에 이름을 직접 입력해 주세요.');
-      if (voice.members.length < teamCount) return notice(interaction, '음성 채널의 참가자 수가 팀 수보다 적어요. 봇은 참가자에서 제외돼요.');
+      if (!voice.members.length) return notice(interaction, '음성 채널에서 참가자를 불러오지 못했어요. 잠시 뒤 다시 시도하거나 이름을 직접 입력해 주세요.');
       if (voice.members.length > MAX_PLAYERS) return notice(interaction, '음성 채널은 한 번에 최대 ' + MAX_PLAYERS + '명까지 불러올 수 있어요.');
       const preview = save(previews, interaction.id, {
         ...voice, voiceChannelId: voice.channelId, channelId: interaction.channelId, guildId: interaction.guildId,
@@ -125,7 +129,8 @@ function createTeamHandler({ rerollTtlMs, now = Date.now }) {
       return interaction.reply({ ...previewPayload(interaction.id, preview), flags: MessageFlags.Ephemeral });
     }
 
-    if (!(interaction.isButton() || interaction.isStringSelectMenu()) || !interaction.customId.startsWith('ts:')) return;
+    if (!(interaction.isButton() || interaction.isStringSelectMenu() || interaction.isModalSubmit?.())
+      || !interaction.customId?.startsWith('ts:')) return;
     const [, action, id, page] = interaction.customId.split(':');
     if (action === 'reroll') {
       const result = results.get(id);
@@ -138,23 +143,56 @@ function createTeamHandler({ rerollTtlMs, now = Date.now }) {
     const preview = previews.get(id);
     if (!preview) return notice(interaction, '미리보기가 만료되었어요. /팀짜기를 다시 실행해 주세요.');
     if (!belongs(preview, interaction)) return notice(interaction, '처음 명령어를 실행한 사람만 수정할 수 있어요.');
+    if (action === 'add' && interaction.isButton()) {
+      if (preview.members.length >= MAX_PLAYERS) return notice(interaction, '한 번에 최대 ' + MAX_PLAYERS + '명까지 나눌 수 있어요.');
+      const names = new TextInputBuilder()
+        .setCustomId('names')
+        .setStyle(TextInputStyle.Paragraph)
+        .setPlaceholder('예: 하늘, 바다')
+        .setMaxLength(3000)
+        .setRequired(true);
+      const modal = new ModalBuilder()
+        .setCustomId('ts:add-submit:' + id)
+        .setTitle('참가자 추가')
+        .addLabelComponents(new LabelBuilder()
+          .setLabel('참가자 이름')
+          .setDescription('여러 이름은 쉼표나 줄바꿈으로 구분해 주세요.')
+          .setTextInputComponent(names));
+      return interaction.showModal(modal);
+    }
+    if (action === 'add-submit' && interaction.isModalSubmit() && interaction.isFromMessage()) {
+      const previousSize = preview.members.length;
+      const { added, duplicates, limit } = addManualMembers(preview, interaction.fields.getTextInputValue('names'));
+      if (limit) return notice(interaction, '한 번에 최대 ' + MAX_PLAYERS + '명이에요. 최대 '
+        + (MAX_PLAYERS - previousSize) + '명을 더 추가할 수 있어요.');
+      if (!added) return notice(interaction, duplicates
+        ? '이미 명단에 있는 이름이에요. 기존 명단은 그대로 뒀어요.'
+        : '추가할 이름을 입력해 주세요.');
+      preview.page = Math.floor(previousSize / PAGE_SIZE);
+      const note = added + '명을 추가했어요.' + (duplicates ? ' 중복 이름 ' + duplicates + '개는 건너뛰었어요.' : '');
+      return interaction.update(previewPayload(id, preview, note));
+    }
     if (action === 'cancel') {
       previews.delete(id);
       return interaction.update({ content: '팀 배정을 취소했어요.', components: [] });
     }
     if (action === 'confirm') {
       const voice = voiceRoster(interaction.guild, interaction.user.id);
-      const members = chosenMembers({ ...preview, channelId: preview.voiceChannelId }, voice);
-      if (!members || members.length < preview.teamCount) {
+      const members = chosenMembers(preview, voice);
+      if (members && members.length < preview.teamCount) {
+        return notice(interaction, '인원이 부족해요. 참가자를 더 추가한 뒤 다시 눌러 주세요.');
+      }
+      if (!members) {
         previews.delete(id);
         return interaction.update({
-          content: '참가자가 음성 채널을 나갔거나 인원이 부족해요. /팀짜기를 다시 실행해 주세요.',
+          content: '참가자가 음성 채널을 나갔거나 내가 다른 채널로 이동했어요. /팀짜기를 다시 실행해 주세요.',
           components: []
         });
       }
       previews.delete(id);
       await interaction.update({ content: '팀 배정 결과를 채팅에 표시해요.', components: [] });
-      const result = createResult(id, interaction, members, preview.teamCount, 'voice');
+      const source = members.some((member) => member.manual) ? 'mixed' : 'voice';
+      const result = createResult(id, interaction, members.map(({ name }) => name), preview.teamCount, source);
       return interaction.followUp(resultPayload(interaction, id, result));
     }
     if (Number(page) !== preview.page) return notice(interaction, '참가자 목록이 바뀌었어요. 현재 페이지에서 다시 선택해 주세요.');

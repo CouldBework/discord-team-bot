@@ -46,18 +46,41 @@ function setPageExclusions(preview, page, values) {
   return true;
 }
 
-function chosenMembers(preview, live) {
-  if (live?.channelId !== preview.channelId) return null;
-  const currentIds = new Set(live.members.map(({ id }) => id));
-  const chosen = preview.members.filter(({ id }) => !preview.excluded.has(id));
-  if (chosen.some(({ id }) => !currentIds.has(id))) return null;
-  return chosen.map(({ name }) => name);
+function addManualMembers(preview, raw) {
+  const nameKey = (name) => name.trim().normalize('NFC').toLowerCase();
+  const seen = new Set(preview.members.map(({ name }) => nameKey(name)));
+  const names = [];
+  let duplicates = 0;
+  for (const name of raw.split(/[,\n]/).map((entry) => entry.trim()).filter(Boolean)) {
+    const key = nameKey(name);
+    if (seen.has(key)) {
+      duplicates += 1;
+    } else {
+      seen.add(key);
+      names.push(name);
+    }
+  }
+  if (preview.members.length + names.length > MAX_PLAYERS) return { added: 0, duplicates, limit: true };
+  const offset = preview.members.length;
+  preview.members.push(...names.map((name, index) => ({
+    id: 'manual-' + (offset + index), name, manual: true
+  })));
+  return { added: names.length, duplicates, limit: false };
 }
 
-function resultCard(teams, { rerolled = false, voice = false } = {}) {
+function chosenMembers(preview, live) {
+  if (live?.channelId !== preview.voiceChannelId) return null;
+  const currentIds = new Set(live.members.map(({ id }) => id));
+  const chosen = preview.members.filter(({ id }) => !preview.excluded.has(id));
+  if (chosen.some(({ id, manual }) => !manual && !currentIds.has(id))) return null;
+  return chosen;
+}
+
+function resultCard(teams, { rerolled = false, source = 'manual' } = {}) {
   const total = teams.reduce((sum, team) => sum + team.length, 0);
   const title = rerolled ? '🔀 팀셔플 · 다시 섞기' : '🎲 팀셔플 · 배정 결과';
-  const description = '참가자 ' + total + '명 · ' + teams.length + '팀 · ' + (voice ? '음성 채널' : '직접 입력');
+  const sourceLabel = { manual: '직접 입력', voice: '음성 채널', mixed: '음성 채널 + 직접 추가' }[source];
+  const description = '참가자 ' + total + '명 · ' + teams.length + '팀 · ' + sourceLabel;
   const fields = teams.flatMap((names, i) => {
     const label = COLORS[i] + ' 팀 ' + String.fromCharCode(65 + i) + ' · ' + names.length + '명';
     const lines = names.map((name) => '• ' + safeName(name));
@@ -84,5 +107,5 @@ function textFallback(card) {
 
 module.exports = {
   MAX_PLAYERS, PAGE_SIZE, NO_MENTIONS, shortLabel, safeName, voiceRoster, pageOf,
-  setPageExclusions, chosenMembers, resultCard, textFallback
+  setPageExclusions, addManualMembers, chosenMembers, resultCard, textFallback
 };
